@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail if a Windows PE file imports the Visual C++ runtime or the UCRT api-sets.
 
-Usage: python scripts/check-win-imports.py <file.node> [more files...]
+Usage: python scripts/check-win-import.py <file.node> [more files...]
 Exit code 0 when clean, 1 when a forbidden import is found or the file is not PE32+.
 """
 import struct

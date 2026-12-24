@@ -2,18 +2,9 @@ name: Hardware Keys CI
 
 on:
   workflow_call:
-    inputs:
-      publish:
-        description: 'Publish platform packages to npm'
-        type: boolean
-        default: false
-    secrets:
-      NPM_TOKEN:
-        required: false
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   build-darwin-arm64:
@@ -142,65 +133,3 @@ jobs:
           name: hardware-keys-win32-x64-msvc
           path: npm/win32-x64-msvc/
           if-no-files-found: error
-
-  publish:
-    if: inputs.publish
-    needs:
-      - build-darwin-arm64
-      - build-darwin-x64
-      - build-linux-x64-gnu
-      - build-win32-x64-msvc
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          registry-url: https://registry.npmjs.org
-      - uses: actions/download-artifact@v4
-        with:
-          name: hardware-keys-darwin-arm64
-          path: npm/darwin-arm64/
-      - uses: actions/download-artifact@v4
-        with:
-          name: hardware-keys-darwin-x64
-          path: npm/darwin-x64/
-      - uses: actions/download-artifact@v4
-        with:
-          name: hardware-keys-linux-x64-gnu
-          path: npm/linux-x64-gnu/
-      - uses: actions/download-artifact@v4
-        with:
-          name: hardware-keys-win32-x64-msvc
-          path: npm/win32-x64-msvc/
-
-      - name: Publish platform packages
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          for pkg in darwin-arm64 darwin-x64 linux-x64-gnu win32-x64-msvc; do
-            published=$(npm view "hardware-keys-$pkg" version 2>/dev/null || echo "0.0.0")
-            if [ "$published" = "$VERSION" ]; then
-              echo "Skipping hardware-keys-$pkg@$VERSION (already published)"
-            else
-              echo "Publishing hardware-keys-$pkg@$VERSION (npm has $published)..."
-              (cd npm/$pkg && npm publish --provenance --access public)
-            fi
-          done
-
-      - name: Publish main hardware-keys package
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          published=$(npm view "hardware-keys" version 2>/dev/null || echo "0.0.0")
-          if [ "$published" = "$VERSION" ]; then
-            echo "Skipping hardware-keys@$VERSION (already published)"
-          else
-            echo "Publishing hardware-keys@$VERSION (npm has $published)..."
-            npm publish --provenance --access public
-          fi

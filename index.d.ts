@@ -5,20 +5,23 @@
 
 /** Discovered hardware key backend */
 export interface HardwareKeyInfo {
-  /** "yubikey-piv" or "secure-enclave" */
+  /** "yubikey-piv", "secure-enclave", "windows-tpm" or "linux-tpm" */
   backend: string
   /** Human-readable description */
   description: string
   /** Supported algorithms: "ES256", "RS256", etc. */
   algorithms: Array<string>
-  /** For YubiKey: serial number. For Secure Enclave: "local" */
+  /** For YubiKey: serial number. For Secure Enclave / TPM: "local" */
   deviceId: string
 }
 /** Result of key generation */
 export interface GeneratedKey {
   /** Backend that holds the key */
   backend: string
-  /** Key identifier (slot for PIV, tag for Secure Enclave) */
+  /**
+   * Key identifier: PIV slot ("9e"), Secure Enclave label,
+   * or "hwkey-<label>" / "hwkey-bio-<label>" for TPM backends
+   */
   keyId: string
   /** Algorithm used */
   algorithm: string
@@ -37,20 +40,18 @@ export declare function discover(): Array<HardwareKeyInfo>
 /**
  * Generate a key on the specified backend.
  *
- * # Parameters (Secure Enclave only)
- * - `label`              – Key label stored as `kSecAttrApplicationLabel`. Required for
- *                          Secure Enclave; ignored for YubiKey (slot is fixed to 9e).
- * - `permanent`          – Persist to keychain (`kSecAttrIsPermanent`). Requires the
- *                          binary to be codesigned with `keychain-access-groups`.
- *                          Ignored for YubiKey.
- * - `require_biometric`  – When `true`, Touch ID / Face ID is prompted on every signing
- *                          operation (`kSecAccessControlBiometryAny`). When `false`,
- *                          the key is usable programmatically with no user interaction.
- *                          Ignored for YubiKey.
- * - `replace_if_exists`  – When `true` and `label` already exists, the old key is
- *                          deleted before creating a new one. When `false` and the key
- *                          already exists in the keychain it is loaded into the
- *                          in-process cache and returned as-is. Ignored for YubiKey.
+ * # Parameters
+ * - `label`              – Required for secure-enclave, windows-tpm and linux-tpm;
+ *                          ignored for YubiKey (slot is fixed to 9e).
+ * - `permanent`          – Secure Enclave only: persist to keychain (`kSecAttrIsPermanent`),
+ *                          requires the `keychain-access-groups` entitlement.
+ *                          TPM backends always persist; YubiKey ignores it.
+ * - `require_biometric`  – Secure Enclave: Touch ID / Face ID on every sign.
+ *                          Windows TPM: Windows Hello on every sign.
+ *                          Linux TPM: not supported (returns an error). YubiKey: ignored.
+ * - `replace_if_exists`  – When `true` and the label exists, the old key is deleted
+ *                          and re-created. When `false`, the existing key is returned
+ *                          (get-or-create). Ignored for YubiKey.
  */
 export declare function generateKey(backend: string, algorithm: string, label?: string | undefined | null, permanent?: boolean | undefined | null, requireBiometric?: boolean | undefined | null, replaceIfExists?: boolean | undefined | null): GeneratedKey
 /**
@@ -61,13 +62,15 @@ export declare function signHash(backend: string, keyId: string, hash: Buffer): 
 /**
  * List existing keys on a backend.
  *
- * - `prefix` – Optional label prefix filter (Secure Enclave only; ignored for YubiKey).
+ * - `prefix` – Optional keyId prefix filter (ignored for YubiKey).
  */
 export declare function listKeys(backend: string, prefix?: string | undefined | null): Array<GeneratedKey>
 /**
- * Delete a key by label.
+ * Delete a key.
  *
- * For Secure Enclave: removes from the in-process cache and keychain (if permanent).
- * For YubiKey: no-op — PIV slots cannot be deleted, only overwritten via `generate_key`.
+ * - Secure Enclave: by label; removes from the in-process cache and keychain (if permanent).
+ * - Windows TPM: by full keyId (`hwkey-<label>` or `hwkey-bio-<label>`).
+ * - Linux TPM: by label or full keyId; removes the key blob file.
+ * - YubiKey: no-op — PIV slots cannot be deleted, only overwritten via `generate_key`.
  */
 export declare function deleteKey(backend: string, label: string): void

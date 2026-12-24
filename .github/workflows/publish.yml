@@ -5,15 +5,65 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+
+# Never run two publishes at once
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
 
 jobs:
-  hardware-keys:
+  build:
     uses: ./.github/workflows/hardware-keys.yml
-    with:
-      publish: true
-    secrets:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     permissions:
       contents: read
-      id-token: write
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # OIDC token for npm trusted publishing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Upgrade npm (trusted publishing needs >= 11.5.1)
+        run: npm install -g npm@latest && npm --version
+
+      - name: Download platform binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: hardware-keys-*
+          path: artifacts/
+      - name: Stage platform packages
+        run: |
+          for pkg in darwin-arm64 darwin-x64 linux-x64-gnu win32-x64-msvc; do
+            cp -v artifacts/hardware-keys-$pkg/* npm/$pkg/
+            test -f npm/$pkg/index.$pkg.node || { echo "missing index.$pkg.node"; exit 1; }
+          done
+
+      - name: Publish platform packages
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          for pkg in darwin-arm64 darwin-x64 linux-x64-gnu win32-x64-msvc; do
+            published=$(npm view "hardware-keys-$pkg" version 2>/dev/null || echo "0.0.0")
+            if [ "$published" = "$VERSION" ]; then
+              echo "Skipping hardware-keys-$pkg@$VERSION (already published)"
+            else
+              echo "Publishing hardware-keys-$pkg@$VERSION (npm has $published)..."
+              (cd npm/$pkg && npm publish --access public)
+            fi
+          done
+
+      - name: Publish main hardware-keys package
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          published=$(npm view "hardware-keys" version 2>/dev/null || echo "0.0.0")
+          if [ "$published" = "$VERSION" ]; then
+            echo "Skipping hardware-keys@$VERSION (already published)"
+          else
+            echo "Publishing hardware-keys@$VERSION (npm has $published)..."
+            npm publish --access public
+          fi

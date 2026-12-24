@@ -80,7 +80,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libpcsclite-dev
+          sudo apt-get install -y libpcsclite-dev swtpm
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -93,6 +93,14 @@ jobs:
         run: ls -la ./*.node
       - name: Smoke test
         run: node -e "const m = require('./hardware-keys.linux-x64-gnu.node'); console.log('discover:', JSON.stringify(m.discover()))"
+      - name: TPM smoke test (swtpm)
+        run: |
+          mkdir -p /tmp/swtpm
+          swtpm socket --tpm2 --tpmstate dir=/tmp/swtpm \
+            --server type=tcp,port=2321 --ctrl type=tcp,port=2322 \
+            --flags not-need-init,startup-clear --daemon
+          HWKEY_TPM_SIMULATOR=127.0.0.1:2321 HWKEY_TPM_DIR=/tmp/hwkey-tpm \
+            node scripts/smoke-linux-tpm.js ./hardware-keys.linux-x64-gnu.node
       - name: Stage platform package
         run: |
           cp hardware-keys.linux-x64-gnu.node npm/linux-x64-gnu/index.linux-x64-gnu.node

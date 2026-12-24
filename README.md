@@ -1,6 +1,6 @@
 # hardware-keys
 
-Native bindings for hardware key backends used by: YubiKey PIV, macOS Secure Enclave, and Windows TPM 2.0. Built with [napi-rs](https://napi.rs/) and shipped as prebuilt binaries for macOS (Apple Silicon + Intel), Linux x86_64, and Windows x86_64.
+Native bindings for hardware key backends: YubiKey PIV, macOS Secure Enclave, Windows TPM 2.0 and Linux TPM 2.0. Built with [napi-rs](https://napi.rs/) and shipped as prebuilt binaries for macOS (Apple Silicon + Intel), Linux x86_64, and Windows x86_64.
 
 ## Install
 
@@ -8,7 +8,7 @@ Native bindings for hardware key backends used by: YubiKey PIV, macOS Secure Enc
 npm install hardware-keys
 ```
 
-The right prebuilt binary for your platform is selected automatically. If no prebuilt is available, key operations on hardware backends will be unavailable but the package will still load.
+The right prebuilt binary for your platform is selected automatically. The prebuilt binaries have no runtime library dependencies beyond the OS itself (the Linux TPM backend talks to the kernel directly, no `libtss2` needed). If no prebuilt is available, key operations on hardware backends will be unavailable but the package will still load.
 
 ## Supported Backends
 
@@ -16,7 +16,8 @@ The right prebuilt binary for your platform is selected automatically. If no pre
 |---------|-----------|----------|-------|
 | `yubikey-piv` | ES256, RS256 | macOS, Linux, Windows | Uses slot 9e (no PIN required) |
 | `secure-enclave` | ES256 | macOS (Apple Silicon) | Keys never leave the Secure Enclave |
-| `windows-tpm` | ES256 | Windows | Keys generated inside TPM 2.0 via CNG, never leave hardware |
+| `windows-tpm` | ES256 | Windows | Keys generated inside TPM 2.0 via CNG, never leave hardware. Optional Windows Hello gate |
+| `linux-tpm` | ES256 | Linux | Keys generated inside TPM 2.0 via `/dev/tpmrm0`; a TPM-encrypted key blob is stored on disk and only loads on that TPM |
 
 ## API
 
@@ -41,44 +42,51 @@ const key = generateKey('secure-enclave', 'ES256', 'com.myapp.signing-key', true
 // Note: if label already exists in keychain and replaceIfExists = false,
 // the existing key is loaded into the in-process cache and returned as-is (get-or-create).
 
-// Windows TPM: label and requireBiometric are supported; permanent is always true (CNG always persists)
-const key = generateKey('windows-tpm', 'ES256', 'signing-key')               // no Windows Hello
-const key = generateKey('windows-tpm', 'ES256', 'signing-key', false, true)  // require Windows Hello on every sign
+// Windows TPM: label and requireBiometric are supported; permanent is ignored (CNG always persists)
+const key = generateKey('windows-tpm', 'ES256', 'signing-key')                     // keyId: 'hwkey-signing-key'
+const key = generateKey('windows-tpm', 'ES256', 'signing-key', false, true)        // keyId: 'hwkey-bio-signing-key' (Windows Hello on every sign)
 const key = generateKey('windows-tpm', 'ES256', 'signing-key', false, false, true) // replace if exists
+
+// Linux TPM: label is required; permanent is ignored (always persisted); requireBiometric is not supported
+const key = generateKey('linux-tpm', 'ES256', 'signing-key')                       // keyId: 'hwkey-signing-key'
+const key = generateKey('linux-tpm', 'ES256', 'signing-key', false, false, true)   // replace if exists
 // { backend, keyId, algorithm, publicJwk }
 
 // Sign a SHA-256 hash with an existing key
 const result = await signHash('yubikey-piv', '9e', hashBuffer)
 const result = await signHash('secure-enclave', 'com.myapp.signing-key', hashBuffer)
-const result = await signHash('windows-tpm', 'signing-key', hashBuffer)
+const result = await signHash('windows-tpm', key.keyId, hashBuffer)   // full keyId: 'hwkey-…' or 'hwkey-bio-…'
+const result = await signHash('linux-tpm', 'signing-key', hashBuffer) // label or full keyId
 // { signature: Buffer, algorithm: 'ES256' }
 // Note: signature is always raw P1363 format (r || s, 64 bytes) for ES256
 
-// List existing keys on a backend
+// List existing keys on a backend (optional keyId prefix filter, ignored for YubiKey)
 const keys = listKeys('yubikey-piv')
 const keys = listKeys('windows-tpm')
-
-// Secure Enclave: optional label prefix filter
+const keys = listKeys('linux-tpm')
 const keys = listKeys('secure-enclave')                      // all keys
 const keys = listKeys('secure-enclave', 'com.myapp.')        // filtered by prefix
 // [{ backend, keyId, algorithm, publicJwk }]
 
-// Delete a key by label
+// Delete a key
 deleteKey('secure-enclave', 'com.myapp.signing-key')
-deleteKey('windows-tpm', 'signing-key')
+deleteKey('windows-tpm', key.keyId)       // full keyId
+deleteKey('linux-tpm', 'signing-key')     // label or full keyId
 // YubiKey: no-op (PIV slots cannot be deleted, only overwritten via generateKey)
 deleteKey('yubikey-piv', '9e')
 ```
+
+> **Tip:** the most portable pattern is to always pass the `keyId` returned by `generateKey()` / `listKeys()` to `signHash()` and `deleteKey()`. It works on every backend.
 
 ### `generateKey` parameters
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `backend` | `string` | ✓ | — | `"yubikey-piv"`, `"secure-enclave"`, or `"windows-tpm"` |
-| `algorithm` | `string` | ✓ | — | `"ES256"` or `"RS256"` (YubiKey only) |
-| `label` | `string` | SE / TPM | — | Key label used for lookup and deletion. For TPM, stored as `hwkey-<label>` in CNG |
-| `permanent` | `boolean` | — | `false` | Persist key to keychain (Secure Enclave only). Requires binary codesigned with `keychain-access-groups` entitlement. Ignored for TPM (CNG always persists) |
-| `requireBiometric` | `boolean` | — | `false` | Secure Enclave: require Touch ID / Face ID on every signing operation (`kSecAccessControlBiometryAny`). Windows TPM: require Windows Hello via `UserConsentVerifier` before every signing operation. When `false`, the key is usable programmatically with no user interaction |
+| `backend` | `string` | ✓ | — | `"yubikey-piv"`, `"secure-enclave"`, `"windows-tpm"`, or `"linux-tpm"` |
+| `algorithm` | `string` | ✓ | — | `"ES256"`, or `"RS256"` (YubiKey only) |
+| `label` | `string` | SE / TPM | — | Key label. Windows TPM stores it in CNG as `hwkey-<label>` (`hwkey-bio-<label>` with `requireBiometric`). Linux TPM stores it as `hwkey-<label>.tpm2`; allowed characters: `A-Z a-z 0-9 . _ -` |
+| `permanent` | `boolean` | — | `false` | Persist key to keychain (Secure Enclave only). Requires binary codesigned with `keychain-access-groups` entitlement. Ignored for TPM backends (always persisted) |
+| `requireBiometric` | `boolean` | — | `false` | Secure Enclave: require Touch ID / Face ID on every signing operation (`kSecAccessControlBiometryAny`). Windows TPM: require Windows Hello via `UserConsentVerifier` before every signing operation. Linux TPM: not supported, `generateKey` throws. When `false`, the key is usable programmatically with no user interaction |
 | `replaceIfExists` | `boolean` | — | `false` | Delete existing key with the same label before creating. If `false` and label exists, the existing key is loaded and returned (get-or-create) |
 
 ---
@@ -195,31 +203,35 @@ const keys = listKeys('secure-enclave', 'com.myapp.')
 
 Keys are created inside the TPM via the **Microsoft Platform Crypto Provider** (CNG/NCrypt) and never leave the hardware. CNG always persists keys by name — there are no private key files on disk. The `permanent` parameter is ignored for this backend.
 
-Key naming in CNG: `hwkey-<label>` (e.g. `hwkey-signing-key`).
+Key naming in CNG:
+- `hwkey-<label>` (e.g. `hwkey-signing-key`)
+- `hwkey-bio-<label>` when created with `requireBiometric: true`
 
-When `requireBiometric: true`, Windows Hello is prompted via `Windows.Security.Credentials.UI.UserConsentVerifier` before every signing operation. `signHash` will **fail** if Windows Hello is not configured on the device, rather than silently creating a key that cannot be used.
+The returned `keyId` is this full name. **`signHash` and `deleteKey` must be called with the full `keyId`**, not the bare label.
+
+When `requireBiometric: true`, `generateKey` fails if Windows Hello is not configured for the current user, and Windows Hello is prompted via `Windows.Security.Credentials.UI.UserConsentVerifier` before every `signHash`. This is an application-level gate: a process running as the same user with code execution could bypass it.
 
 ```ts
 // Basic usage — no Windows Hello
-const key = generateKey('windows-tpm', 'ES256', 'signing-key')
+const key = generateKey('windows-tpm', 'ES256', 'signing-key')         // key.keyId === 'hwkey-signing-key'
 
 // Require Windows Hello on every sign
-const key = generateKey('windows-tpm', 'ES256', 'signing-key', false, true)
+const bioKey = generateKey('windows-tpm', 'ES256', 'signing-key', false, true) // bioKey.keyId === 'hwkey-bio-signing-key'
 
 // List all TPM keys
 const keys = listKeys('windows-tpm')
 
 // Sign
 const hash = crypto.createHash('sha256').update(payload).digest()
-const { signature } = await signHash('windows-tpm', 'signing-key', hash)
+const { signature } = await signHash('windows-tpm', key.keyId, hash)
 
 // Delete
-deleteKey('windows-tpm', 'signing-key')
+deleteKey('windows-tpm', key.keyId)
 ```
 
 #### Verifying a key exists outside your app
 
-Unlike macOS, Windows CNG keys stored in the TPM Platform Crypto Provider can be inspected externally using PowerShell or `certutil`.
+Unlike macOS, Windows CNG keys stored in the TPM Platform Crypto Provider can be inspected externally using `certutil`.
 
 **certutil (Command Prompt):**
 ```cmd
@@ -230,9 +242,82 @@ If the key exists, you will see its name (e.g. `hwkey-signing-key`) in the outpu
 
 ---
 
+### Linux TPM (`linux-tpm`)
+
+Talks to the TPM 2.0 directly through the kernel resource manager `/dev/tpmrm0`. No tpm2-tss / `libtss2` or other shared library is required.
+
+**How keys are stored**
+
+1. A deterministic ECC P-256 storage key (SRK) is derived under the TPM Owner hierarchy on demand and flushed after each operation (no persistent TPM handle is consumed).
+2. The signing key is created inside the TPM as a child of the SRK.
+3. The TPM returns the public part and a **TPM-encrypted** private part (`TPM2B_PUBLIC` / `TPM2B_PRIVATE`). Both are saved to `hwkey-<label>.tpm2` (JSON, file mode `0600`, directory mode `0700`).
+4. To sign, the blob is loaded back into the TPM, which decrypts it internally and signs. The private key never exists in plaintext outside the TPM.
+
+**Requirements**
+
+- TPM 2.0 enabled in firmware, and `/dev/tpmrm0` present (`ls -l /dev/tpmrm0`).
+- The user must be in the `tss` group:
+  ```bash
+  sudo usermod -aG tss $USER   # then log out and back in
+  ```
+- The TPM Owner hierarchy must have an empty password (the default on Ubuntu). If an owner password is set, `generateKey` / `signHash` fail with an "authorization failed" error.
+
+**Parameters**
+
+- `permanent` is ignored — keys are always persisted as blob files.
+- `requireBiometric: true` throws: Linux has no platform biometric consent API.
+- `signHash` / `deleteKey` accept either the label (`'signing-key'`) or the full keyId (`'hwkey-signing-key'`).
+
+**Environment variables**
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `HWKEY_TPM_DIR` | `$XDG_DATA_HOME/hardware-keys/tpm` or `~/.local/share/hardware-keys/tpm` | Where key blob files are stored |
+| `HWKEY_TPM_DEVICE` | `/dev/tpmrm0` | TPM character device |
+| `HWKEY_TPM_SIMULATOR` | — | `host:port` of a swtpm / mssim simulator (testing only; overrides the device) |
+
+```ts
+const key = generateKey('linux-tpm', 'ES256', 'signing-key')
+const hash = crypto.createHash('sha256').update(payload).digest()
+const { signature } = await signHash('linux-tpm', 'signing-key', hash)
+const keys = listKeys('linux-tpm')
+deleteKey('linux-tpm', 'signing-key')
+```
+
+#### Verifying a key exists outside your app
+
+The key blob file is the only reference to the key, so a key exists if and only if its file exists:
+
+```bash
+ls -l ~/.local/share/hardware-keys/tpm/
+# -rw------- 1 user user 412 ... hwkey-signing-key.tpm2
+```
+
+#### Things to know
+
+- **Deleting the file deletes the key.** The TPM keeps no copy; back up the blob if the key must survive reinstalls.
+- **Blobs only work on the TPM that created them.** Copying a `.tpm2` file to another machine is useless.
+- **Clearing the TPM** (firmware "Clear TPM", `tpm2_clear`, some BIOS updates) invalidates every existing blob. `signHash` then fails with an "integrity check failed" error and keys must be re-created and re-registered on the server.
+- **No per-use authorization.** Like Secure Enclave / Windows TPM keys without biometrics, any process running as the same user (or root) can use the key. It cannot extract it.
+
+#### Testing without a TPM (swtpm)
+
+```bash
+sudo apt-get install -y swtpm
+mkdir -p /tmp/swtpm
+swtpm socket --tpm2 --tpmstate dir=/tmp/swtpm \
+  --server type=tcp,port=2321 --ctrl type=tcp,port=2322 \
+  --flags not-need-init,startup-clear --daemon
+
+HWKEY_TPM_SIMULATOR=127.0.0.1:2321 HWKEY_TPM_DIR=/tmp/hwkey-tpm \
+  node scripts/smoke-linux-tpm.js ./hardware-keys.linux-x64-gnu.node
+```
+
+---
+
 ## Verifying signatures on the backend service (server-side)
 
-All backends return a raw **P1363 signature** (r ‖ s, 64 bytes) for ES256. Most server-side crypto libraries (Node.js, OpenSSL) expect DER-encoded signatures, so a conversion step is required.
+All backends return a raw **P1363 signature** (r ‖ s, 64 bytes) for ES256. Most server-side crypto libraries (Node.js, OpenSSL) expect DER-encoded signatures by default, so a conversion step is required (or pass `dsaEncoding: 'ieee-p1363'` in Node.js).
 
 ### Utility (save as `hardware-key.verify.ts`)
 
@@ -311,7 +396,7 @@ import { verifyHardwareSignature, verifyHardwareSignatureFromHash } from './hard
 export class AuthService {
   /**
    * Verify a payload signed directly by the hardware key.
-   * Works for all backends (secure-enclave, windows-tpm, yubikey-piv).
+   * Works for all backends (secure-enclave, windows-tpm, linux-tpm, yubikey-piv).
    */
   async verifyPayload(
     publicJwk: string,
@@ -326,7 +411,7 @@ export class AuthService {
    * Challenge-response flow — recommended for authentication.
    *
    * 1. BE issues a random challenge and stores it (Redis / DB) tied to the session
-   * 2. Client computes: hash = sha256(challenge), then calls signHash(backend, label, hash)
+   * 2. Client computes: hash = sha256(challenge), then calls signHash(backend, keyId, hash)
    * 3. Client sends: { challenge, signature, publicJwk }
    * 4. BE verifies below
    */

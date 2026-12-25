@@ -1,6 +1,6 @@
 {
   "name": "hardware-keys",
-  "version": "0.11.19",
+  "version": "0.12.0",
   "description": "Hardware key backends for YubiKey PIV, macOS Secure Enclave, Windows TPM 2.0 and Linux TPM 2.0",
   "main": "index.js",
   "files": [
@@ -46,11 +46,11 @@
     "@napi-rs/cli": "^2.18.0"
   },
   "optionalDependencies": {
-    "hardware-keys-darwin-arm64": "0.11.19",
-    "hardware-keys-darwin-x64": "0.11.19",
-    "hardware-keys-linux-x64-gnu": "0.11.19",
-    "hardware-keys-linux-arm64-gnu": "0.11.19",
-    "hardware-keys-win32-x64-msvc": "0.11.19",
-    "hardware-keys-win32-arm64-msvc": "0.11.19"
+    "hardware-keys-darwin-arm64": "0.12.0",
+    "hardware-keys-darwin-x64": "0.12.0",
+    "hardware-keys-linux-x64-gnu": "0.12.0",
+    "hardware-keys-linux-arm64-gnu": "0.12.0",
+    "hardware-keys-win32-x64-msvc": "0.12.0",
+    "hardware-keys-win32-arm64-msvc": "0.12.0"
   }
 }

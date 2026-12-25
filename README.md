@@ -1,6 +1,6 @@
 # hardware-keys
 
-Native bindings for hardware key backends: YubiKey PIV, macOS Secure Enclave, Windows TPM 2.0 and Linux TPM 2.0. Built with [napi-rs](https://napi.rs/) and shipped as prebuilt binaries for macOS (Apple Silicon + Intel), Linux x86_64, and Windows x86_64.
+Native bindings for hardware key backends: YubiKey PIV, macOS Secure Enclave, Windows TPM 2.0 and Linux TPM 2.0. Built with [napi-rs](https://napi.rs/) and shipped as prebuilt binaries for macOS (Apple Silicon + Intel), Linux x86_64 / ARM64, and Windows x86_64 / ARM64.
 
 ## Install
 

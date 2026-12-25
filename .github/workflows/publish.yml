@@ -2,6 +2,14 @@ name: Publish Hardware Keys
 
 on:
   workflow_dispatch:
+    inputs:
+      auth:
+        description: "npm auth: oidc = Trusted Publishing, token = NPM_TOKEN secret (fallback)"
+        type: choice
+        options:
+          - oidc
+          - token
+        default: oidc
 
 permissions:
   contents: read
@@ -23,7 +31,20 @@ jobs:
     permissions:
       contents: read
       id-token: write   # OIDC token for npm trusted publishing
+    env:
+      AUTH: ${{ inputs.auth }}
+      PLATFORMS: darwin-arm64 darwin-x64 linux-x64-gnu linux-arm64-gnu win32-x64-msvc win32-arm64-msvc
     steps:
+      - name: Check auth mode
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          echo "Auth mode: $AUTH"
+          if [ "$AUTH" = "token" ] && [ -z "$NPM_TOKEN" ]; then
+            echo "::error::auth=token but the NPM_TOKEN secret is not set"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -39,31 +60,39 @@ jobs:
           path: artifacts/
       - name: Stage platform packages
         run: |
-          for pkg in darwin-arm64 darwin-x64 linux-x64-gnu win32-x64-msvc; do
+          for pkg in $PLATFORMS; do
             cp -v artifacts/hardware-keys-$pkg/* npm/$pkg/
             test -f npm/$pkg/index.$pkg.node || { echo "missing index.$pkg.node"; exit 1; }
           done
 
-      - name: Publish platform packages
+      - name: Publish packages
+        env:
+          NODE_AUTH_TOKEN: ${{ inputs.auth == 'token' && secrets.NPM_TOKEN || '' }}
         run: |
-          VERSION=$(node -p "require('./package.json').version")
-          for pkg in darwin-arm64 darwin-x64 linux-x64-gnu win32-x64-msvc; do
-            published=$(npm view "hardware-keys-$pkg" version 2>/dev/null || echo "0.0.0")
-            if [ "$published" = "$VERSION" ]; then
-              echo "Skipping hardware-keys-$pkg@$VERSION (already published)"
-            else
-              echo "Publishing hardware-keys-$pkg@$VERSION (npm has $published)..."
-              (cd npm/$pkg && npm publish --access public)
-            fi
-          done
-
-      - name: Publish main hardware-keys package
-        run: |
-          VERSION=$(node -p "require('./package.json').version")
-          published=$(npm view "hardware-keys" version 2>/dev/null || echo "0.0.0")
-          if [ "$published" = "$VERSION" ]; then
-            echo "Skipping hardware-keys@$VERSION (already published)"
+          if [ "$AUTH" = "token" ]; then
+            # Hide the OIDC endpoint so npm cannot pick trusted publishing over the token
+            unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN
+            echo "Publishing with NPM_TOKEN (no provenance)"
           else
-            echo "Publishing hardware-keys@$VERSION (npm has $published)..."
-            npm publish --access public
+            echo "Publishing with OIDC trusted publishing (provenance attached automatically)"
           fi
+
+          VERSION=$(node -p "require('./package.json').version")
+
+          publish_pkg() {
+            local name="$1" dir="$2"
+            local published
+            published=$(npm view "$name" version 2>/dev/null || echo "0.0.0")
+            if [ "$published" = "$VERSION" ]; then
+              echo "Skipping $name@$VERSION (already published)"
+            else
+              echo "Publishing $name@$VERSION (npm has $published)..."
+              (cd "$dir" && npm publish --access public)
+            fi
+          }
+
+          # Platform packages first, main package last
+          for pkg in $PLATFORMS; do
+            publish_pkg "hardware-keys-$pkg" "npm/$pkg"
+          done
+          publish_pkg "hardware-keys" "."
